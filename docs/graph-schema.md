@@ -49,6 +49,13 @@ Empty fields are left out.
 | class, function, method | `<module>:<qualname>` | `shop.service:OrderService.place` |
 | external package | `ext:<top-level name>` | `ext:requests` |
 
+Rust modules are named by crate and module path (`my_crate.net.http`; a crate's
+`lib.rs` is `my_crate`). Binaries, integration tests, examples and benches are their own
+crates and get `bin`, `tests`, `examples` or `benches` plus their path inside that
+folder (`my_crate.tests.smoke`). Methods are `Type.method`; methods of several impls of
+one trait add it, `Client.from[From<String>]`. Rust files rust-analyzer could not index
+fall back to their path (`src.orphan`).
+
 A module id is the name Python would import it by. For `src/shop/models.py` with
 `src/shop/__init__.py` present, the id is `shop.models`. Loose scripts with no
 package above them use their file name (`scripts/report.py` becomes `report`). If two
@@ -61,7 +68,7 @@ files would get the same id, both fall back to their path (`scripts.run`, `tools
 | module | `is_package` | The file is an `__init__.py` |
 | module | `parse_error` | The file could not be parsed; the scan carried on without it |
 | module | `unresolved_imports` | Relative imports that point outside the project |
-| module, function | `entry_point` | `main-guard`, `main-module`, `script:<name>`, `http`, `cli` or `task` |
+| module, function | `entry_point` | `main-guard`, `main-module`, `script:<name>`, `http`, `cli`, `task`, or `main` (Rust `fn main` of a binary) |
 | class | `bases` | Base classes as written, including external ones |
 | class, function, method | `decorators` | Decorators as written |
 | function, method | `async` | `async def` |
@@ -71,7 +78,9 @@ files would get the same id, both fall back to their path (`scripts.run`, `tools
 | module, class, function, method | `unresolved_calls` | How many calls could not be linked to anything |
 | module, class, function, method | `unresolved_names` | The names of those calls (up to 40), so a diff can tell a removed call from one it could not link |
 | file | `language`, `size` | Detected language and size in bytes |
-| external | `stdlib` | Part of the Python standard library |
+| class, function | `rust` | Rust only: `struct`, `enum`, `union`, `trait`, `type` or `macro` |
+| method | `trait` | Rust only: the trait of the `impl Trait for Type` block |
+| external | `stdlib` | Part of the Python standard library, or Rust's `std`, `core`, `alloc`, `proc_macro` or `test` |
 
 ## Edges
 

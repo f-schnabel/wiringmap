@@ -1,6 +1,6 @@
 # wiringmap
 
-**See how your code is wired.** wiringmap turns any Python project into an interactive
+**See how your code is wired.** wiringmap turns any Python or Rust project into an interactive
 map: what every file uses, what uses it, and what breaks if you change it. It runs
 offline, produces one HTML file, and needs no AI.
 
@@ -165,6 +165,29 @@ It reports, in plain words:
 tools the full result. Nothing is checked out or changed: the old version is read
 straight from git.
 
+## Rust projects
+
+wiringmap maps Rust (Cargo) projects too, using
+[rust-analyzer](https://rust-analyzer.github.io) to link every name exactly as the
+compiler does. Install it once with `rustup component add rust-analyzer`, then run
+`wiringmap build . --open` as usual. Projects mixing Python and Rust get one map.
+
+- Every `.rs` file is a box, named by crate and module path (`my_crate.net.http`).
+  Integration tests, examples and benches are their own crates
+  (`my_crate.tests.smoke`).
+- Structs, enums, unions, traits and type aliases are classes, `fn`s are functions, and
+  `fn`s in `impl` and `trait` blocks are methods (`Client.get`). Methods of several
+  impls of one trait keep the trait in their name: `Client.from[From<String>]`.
+- Calls are always *resolved*: rust-analyzer resolves method calls, trait methods and
+  macros. A file depends on another when it uses anything from it. `impl Trait for
+  Type` shows as the type implementing the trait (*inferred*: the index names traits
+  only as written).
+- Indexing takes about a minute on a cold start for a large workspace. The index is
+  cached in `.wiringmap/rust.scip` and reused until a `.rs` or Cargo file changes.
+- Without rust-analyzer, Rust files still appear on the map, marked as not parsed.
+  `wiringmap diff` needs rust-analyzer to index each version, including its
+  dependencies.
+
 ## Private by design
 
 - wiringmap **reads** your code; it never runs it.
@@ -179,7 +202,7 @@ straight from git.
 | `--open` | Open the report in your browser |
 | `-o FILE` | Write the report somewhere else, leaving the project untouched |
 | `-e PATTERN` | Skip extra paths, gitignore style (`-e "scripts/"`). `.gitignore` is always honoured |
-| `--source / --no-source` | Include the source code in the report. By default it is included when the project has under 8 MB of Python |
+| `--source / --no-source` | Include the source code in the report. By default it is included when the project has under 8 MB of source |
 | `-q` | No progress bar or summary |
 
 `wiringmap scan .` writes only the data, `graph.json`: every file, class and function
@@ -190,6 +213,7 @@ tools on it.
 ## Roadmap
 
 - [x] Code graph for Python, with call links that say how sure they are
+- [x] Rust, through rust-analyzer
 - [x] Interactive offline map with search and source view
 - [x] **`wiringmap diff`:** what an AI agent (or anyone) changed in the structure
 - [ ] **Flow view:** follow a command or web request step by step through the code

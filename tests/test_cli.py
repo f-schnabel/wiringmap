@@ -59,5 +59,5 @@ def test_folder_without_python_explains_instead_of_writing_an_empty_map(make_rep
     for command in ("build", "scan"):
         result = runner.invoke(app, [command, str(root)])
         assert result.exit_code == 1
-        assert "No Python files found" in result.output
+        assert "No Python or Rust files found" in result.output
     assert not (root / ".wiringmap").exists()

@@ -31,7 +31,8 @@ flowchart LR
 | Scan | `scanner.py` | Walks the repository the way git sees it: honours every `.gitignore` and `.git/info/exclude`, and skips hidden folders, virtualenvs, build output and symlinks. Detects each file's language from its name. |
 | Extract | `parsers/python_ast.py` | Reads one file with the standard `ast` module and records what it defines, imports and calls, plus type hints (annotations, `x = Class()`, attributes set in `__init__`). It needs no knowledge of other files, so files can be processed in any order. A file that fails to parse is recorded, and the scan carries on. |
 | Resolve | `parsers/python_resolve.py` | Gives every module its import name, then links names across files: imports, relative imports, re-exports through `__init__.py`, star imports, inheritance and decorators. Calls are linked through scopes, imports and simple type inference. |
-| Build | `builder.py` | Runs the steps above and adds directory and non-Python file nodes. |
+| Rust | `parsers/rust.py`, `parsers/scip.py` | Runs `rust-analyzer scip` (cached in `.wiringmap/rust.scip`) and turns its index, every definition and reference resolved by the compiler front end, into modules, classes, functions, methods and their links. `scip.py` reads the protobuf by hand, so there is no protobuf dependency. |
+| Build | `builder.py` | Runs the steps above and adds directory and other file nodes. |
 | Render | `render/html.py` | Inlines the graph, optional source code, the viewer and its libraries into one HTML file. |
 
 ## The code graph
@@ -105,6 +106,9 @@ and expand on request, rather than drawing everything.
 ## Adding support for more languages or frameworks
 
 A language parser produces the same per-file facts as `python_ast.py` and lets a
-resolver link them into the graph. Framework knowledge (routes, dependency injection,
+resolver link them into the graph. Where a language server can write a
+[SCIP](https://github.com/sourcegraph/scip) index, it can do the resolving instead, as
+`parsers/rust.py` does for Rust: map the index's symbols to the id scheme and its
+references to edges. Framework knowledge (routes, dependency injection,
 ORM models) belongs in optional plugins that add nodes or edges to the graph, so the
 core stays general.

@@ -92,7 +92,7 @@ def scan(
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Only print errors.")] = False,
 ) -> None:
     """Analyse a repository and write its code graph (graph.json)."""
-    graph, elapsed = _scan(path, exclude, quiet)
+    graph, elapsed = _scan(path, exclude, quiet, cache=output is None)
     _require_python(graph, path)
     if output == "-":
         typer.echo(graph.to_json())
@@ -138,7 +138,7 @@ def build(
     ] = False,
 ) -> None:
     """Build an interactive map of a repository as one offline HTML file."""
-    graph, elapsed = _scan(path, exclude, quiet)
+    graph, elapsed = _scan(path, exclude, quiet, cache=output is None)
     _require_python(graph, path)
     sources = None
     if source is not False:
@@ -146,7 +146,7 @@ def build(
         if sources is None and not quiet:
             err.print(
                 "[yellow]Source code not embedded:[/yellow] more than "
-                f"{SOURCE_BUDGET // 1_000_000} MB of Python. Use --source to include it anyway."
+                f"{SOURCE_BUDGET // 1_000_000} MB of source. Use --source to include it anyway."
             )
     if output is None:
         out_dir = _output_dir(path)
@@ -293,7 +293,13 @@ def _nothing() -> Iterator[None]:
     yield
 
 
-def _scan(path: Path, exclude: list[str] | None, quiet: bool) -> tuple[CodeGraph, float]:
+def _scan(
+    path: Path, exclude: list[str] | None, quiet: bool, cache: bool = True
+) -> tuple[CodeGraph, float]:
+    """Scan ``path``; with ``cache``, keep the Rust index in the output folder for next time.
+
+    An explicit output file leaves the repository untouched, so it scans without a cache.
+    """
     started = time.perf_counter()
     with Progress(
         TextColumn("[progress.description]{task.description}"),
@@ -308,6 +314,8 @@ def _scan(path: Path, exclude: list[str] | None, quiet: bool) -> tuple[CodeGraph
             path,
             exclude or [],
             progress=lambda done, total: bar.update(task, completed=done, total=total),
+            rust_index=(lambda: _output_dir(path) / "rust.scip") if cache else None,
+            status=lambda text: bar.update(task, description=text, completed=0, total=None),
         )
     return graph, time.perf_counter() - started
 
@@ -317,8 +325,9 @@ def _require_python(graph: CodeGraph, path: Path) -> None:
     if any(node.kind == NodeKind.MODULE for node in graph.nodes.values()):
         return
     err.print(
-        f"[yellow]No Python files found in {path}[/yellow] (files listed in .gitignore are "
-        "skipped).\nwiringmap maps Python projects: run it inside one, or pass its folder:\n"
+        f"[yellow]No Python or Rust files found in {path}[/yellow] (files listed in .gitignore "
+        "are skipped).\nwiringmap maps Python and Rust projects: run it inside one, or pass its "
+        "folder:\n"
         "  wiringmap build path/to/project --open"
     )
     raise typer.Exit(1)

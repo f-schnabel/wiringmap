@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from wiringmap.graph import CodeGraph, Edge, EdgeKind, Node, NodeKind
 from wiringmap.parsers.python_ast import ModuleInfo, extract_module, read_source
 from wiringmap.parsers.python_resolve import PyModule, PythonResolver, assign_module_names
+from wiringmap.parsers.rust import RustResolver, index_project
 from wiringmap.scanner import DEFAULT_MAX_FILE_SIZE, SourceFile, scan_repository
 
 if sys.version_info >= (3, 11):
@@ -19,13 +21,25 @@ else:  # pragma: no cover
     import tomli as tomllib
 
 ProgressCallback = Callable[[int, int], None]
+StatusCallback = Callable[[str], None]
+
+# Languages read by a parser; every other file is shown as a plain file node.
+PARSED_LANGUAGES = frozenset({"python", "rust"})
 
 
 def build_graph(
     root: Path,
     exclude: Iterable[str] = (),
     progress: ProgressCallback | None = None,
+    rust_index: Callable[[], Path] | None = None,
+    status: StatusCallback | None = None,
 ) -> CodeGraph:
+    """The code graph of ``root``.
+
+    Rust is linked by rust-analyzer. ``rust_index`` gives where to cache its index (called
+    only when the project has Rust files; default: a temporary file); the cache is reused
+    while no Rust or Cargo file changes.
+    """
     root = root.resolve()
     files = scan_repository(root, exclude)
     graph = CodeGraph(root_name=root.name)
@@ -36,7 +50,7 @@ def build_graph(
 
     _add_directories(graph, files)
     for f in files:
-        if f.language != "python":
+        if f.language not in PARSED_LANGUAGES:
             graph.add_node(
                 Node(
                     id=f"file:{f.path}",
@@ -69,7 +83,29 @@ def build_graph(
             progress(done, len(py_files))
 
     PythonResolver(modules, graph).build(_project_scripts(root, files))
+    _add_rust(root, graph, files, rust_index, status)
     return graph
+
+
+def _add_rust(
+    root: Path,
+    graph: CodeGraph,
+    files: list[SourceFile],
+    cache: Callable[[], Path] | None,
+    status: StatusCallback | None,
+) -> None:
+    rust_files = [f for f in files if f.language == "rust"]
+    if not rust_files:
+        return
+    if status:
+        status("Indexing Rust with rust-analyzer")
+    docs, error = None, None
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            docs = index_project(root, files, cache() if cache else Path(scratch) / "rust.scip")
+        except (RuntimeError, OSError, ValueError) as exc:
+            error = str(exc)
+    RustResolver(graph, root, rust_files, docs, error).build()
 
 
 def _extract(root: Path, f: SourceFile) -> ModuleInfo:

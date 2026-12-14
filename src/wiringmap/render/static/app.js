@@ -1748,7 +1748,8 @@
       <${Crumbs} id=${id} onSelect=${onSelect} />
       <div class="title">
         <h2>${n.name}</h2>
-        <span class="badge kind">${a.async ? "async " : ""}${n.kind}</span>
+        <span class="badge kind">${a.rust || (a.async ? "async " : "") + n.kind}</span>
+        ${a.trait && html`<span class="badge kind">impl ${a.trait}</span>`}
         ${a.entry_point && html`<span class="badge entry">entry point · ${a.entry_point}</span>`}
         <${StatusBadge} id=${id} />
       </div>
@@ -1762,11 +1763,11 @@
         <button class="btn" onClick=${onCenter}>Show on map</button>
       </div>
       ${n.kind === "class" &&
-      html`<${Block} title="Inherits from" count=${bases.length + externalBases.length} hint=${bases.length || externalBases.length ? null : "Nothing (a plain class)."}>
+      html`<${Block} title=${a.rust ? "Implements" : "Inherits from"} count=${bases.length + externalBases.length} hint=${bases.length || externalBases.length ? null : a.rust ? "No traits from this project." : "Nothing (a plain class)."}>
           <ul class="list">${bases.map((b) => html`<${Row} id=${b} name=${qualOf(b)} meta=${nodes.get(moduleOf(b)).name} onSelect=${onSelect} />`)}</ul>
           ${externalBases.length > 0 && html`<div class="chips" style="margin-top:6px">${externalBases.map((b) => html`<span class="chip">${b}</span>`)}</div>`}
         </${Block}>
-        ${subclasses.length > 0 && html`<${Block} title="Subclasses" count=${subclasses.length}>
+        ${subclasses.length > 0 && html`<${Block} title=${a.rust === "trait" ? "Implemented by" : "Subclasses"} count=${subclasses.length}>
           <ul class="list">${subclasses.map((s) => html`<${Row} id=${s} name=${qualOf(s)} meta=${nodes.get(moduleOf(s)).name} onSelect=${onSelect} />`)}</ul>
         </${Block}>`}
         <${Block} title="Members" count=${symbolKids(id).length} hint=${symbolKids(id).length ? null : "No methods."}>
@@ -1803,7 +1804,7 @@
       <div class="title"><h2>${n.name}/</h2><span class="badge kind">folder</span></div>
       <div class="loc mono">${n.path}</div>
       <div class="facts">
-        <div class="fact"><b>${pyCount.get(id)}</b><span>Python files</span></div>
+        <div class="fact"><b>${pyCount.get(id)}</b><span>source files</span></div>
         <div class="fact"><b>${loc.toLocaleString()}</b><span>lines of code</span></div>
         <div class="fact"><b>${list.length}</b><span>direct items</span></div>
       </div>
@@ -1861,13 +1862,14 @@
     const kind = entryKind(n);
     if (kind === "http") return routeLabel(n) || "web route";
     if (kind === "script") return "command: " + n.attrs.entry_point.slice("script:".length);
-    return { "main-module": "python -m", "main-guard": "run as script", cli: "CLI command", task: "background task" }[kind] || kind;
+    return { "main-module": "python -m", "main-guard": "run as script", main: "fn main", cli: "CLI command", task: "background task" }[kind] || kind;
   }
 
   function calledFromOutside(n) {
     const kind = entryKind(n);
     if (kind === "http") return `The web framework calls it for ${routeLabel(n) || "its route"}.`;
     if (kind === "cli" || kind === "script") return "Runs when you use this command from the terminal.";
+    if (kind === "main") return "Runs when the program starts.";
     return "It is a starting point: it runs when the program starts.";
   }
 
@@ -1940,7 +1942,7 @@
           ${d.new_packages.map((pkg) => html`<li><div class="row" style="cursor:default"><span class="ic d">E</span><span class="name">${pkg.name}</span><span class="meta">new package</span></div></li>`)}
         </ul>
       </${Block}>`}
-      <${Block} title="Files" count=${order.length + deleted.length} hint=${order.length + deleted.length ? null : "No Python files changed."}>
+      <${Block} title="Files" count=${order.length + deleted.length} hint=${order.length + deleted.length ? null : "No source files changed."}>
         <ul class="list">
           ${order.map((m) => html`<${Row} id=${m} name=${nodes.get(m).path} meta=${describe(m)} onSelect=${onSelect} />`)}
           ${deleted.map((r) => html`<${Row} id=${"ghost:" + r.id} kind="module" name=${r.path} meta="deleted" onSelect=${onSelect} />`)}
@@ -1960,7 +1962,7 @@
       <ol>
         <li><b>Left-drag</b> pans. <b>Double-click and hold the second press</b>, then drag to move a module or folder. A quick double-click still expands folders. Lines never intercept clicks.</li>
         <li><b>Focus folder</b> shows only the folder's modules and their internal connections; <b>Focus module</b> shows its direct neighbors. <b>Show all</b> restores the full graph without rescanning.</li>
-        <li><b>Boxes are Python files.</b> Dashed boxes are folders: double-click one to open it.</li>
+        <li><b>Boxes are source files.</b> Dashed boxes are folders: double-click one to open it.</li>
         <li><b>Arrows point to what a file imports.</b> Switch to “Calls” for call relationships. Calls start in a top-down layout; select “Top down” for Imports too.</li>
         <li><b>Fit</b> reframes the entire graph; expanding or collapsing folders preserves the current camera.</li>
         <li><b>Size by links</b> makes heavily connected nodes larger, and <b>Cycles</b> highlights static import cycles in red.</li>
@@ -2192,7 +2194,7 @@
         <div class="canvas-wrap">
           <div class="graph-layer" style=${presentation === "matrix" ? "visibility:hidden;pointer-events:none" : ""}>
           ${totalModules === 0
-            ? html`<div class="empty-map">No Python files were found in this repository.</div>`
+            ? html`<div class="empty-map">No Python or Rust files were found in this repository.</div>`
             : html`<${GraphView}
                 view=${view}
                 focus=${focus}
@@ -2227,7 +2229,7 @@
               </div>`
             : null}
           <div class="legend" aria-label="Legend" hidden=${presentation !== "map" || !!DIFF}>
-            <span><i class="sw"></i>Python file</span>
+            <span><i class="sw"></i>Source file</span>
             <span><i class="sw folder"></i>Folder (double-click)</span>
             <span><i class="sw entry"></i>Entry point</span>
             <span><i class="sw error"></i>Not parsed</span>
