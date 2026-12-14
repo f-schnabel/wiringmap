@@ -53,12 +53,15 @@ def find_rust_analyzer() -> str | None:
     return shutil.which("rust-analyzer")
 
 
-# wiringmap never runs the code it maps. `rust-analyzer scip` always runs `cargo check` to
-# collect build-script output and proc-macro libraries, ignoring `enable: false`; replacing
-# that command with one that prints nothing means no build script or proc-macro runs.
-# Their output (generated code, derive expansions) is simply missing from the index.
+# `rust-analyzer scip` always runs `cargo check` to collect build-script output and
+# proc-macro libraries, ignoring `enable: false`; replacing that command with one that
+# prints nothing means no build script or proc-macro runs. Their output (generated code,
+# derive expansions) is simply missing from the index. The no-op is an isolated Python
+# (-I -S): no PYTHON* variables, site or user packages are loaded.
+# Cargo and rustup still honour repository configuration (.cargo/config.toml,
+# rust-toolchain.toml), which can name other tools: this is not a sandbox.
 ANALYZER_CONFIG = {
-    "cargo": {"buildScripts": {"enable": False, "overrideCommand": [sys.executable, "-c", ""]}},
+    "cargo": {"buildScripts": {"enable": False, "overrideCommand": [sys.executable, "-I", "-S", "-c", ""]}},
     "procMacro": {"enable": False},
 }
 

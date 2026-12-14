@@ -182,10 +182,10 @@ compiler does. Install it once with `rustup component add rust-analyzer`, then r
   macros. A file depends on another when it uses anything from it. `impl Trait for
   Type` shows as the type implementing the trait (*inferred*: the index names traits
   only as written).
-- Like the rest of wiringmap, it does not run your code: build scripts and proc-macros
-  are switched off and Cargo runs offline, so code they generate is missing from the
-  map. Cargo still reads the project's `.cargo/config.toml`; only map projects whose
-  Cargo configuration you trust.
+- Build scripts and proc-macros are switched off and Cargo runs offline, so code they
+  generate is missing from the map. Cargo and rustup still follow the project's
+  `.cargo/config.toml` and `rust-toolchain.toml`, which can name other programs to run:
+  map a Rust project only if you would open it in your editor.
 - Indexing takes about a minute on a cold start for a large workspace. The index is
   cached in `.wiringmap/rust.scip` and reused until a `.rs` or Cargo file changes.
 - Without rust-analyzer, Rust files still appear on the map, marked as not parsed.
@@ -194,7 +194,9 @@ compiler does. Install it once with `rustup component add rust-analyzer`, then r
 
 ## Private by design
 
-- wiringmap **reads** your code; it never runs it.
+- wiringmap **reads** your code; it never runs it. (Rust projects are indexed through
+  Cargo, which follows the project's Cargo and toolchain configuration; see
+  [Rust projects](#rust-projects).)
 - Nothing is uploaded. The report is one self-contained file that makes no network
   requests, so you can open it offline or send it to a teammate.
 - `--no-source` leaves your source code out of the report, keeping only its structure.
