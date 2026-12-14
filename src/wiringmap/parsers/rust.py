@@ -61,7 +61,9 @@ def find_rust_analyzer() -> str | None:
 # Cargo and rustup still honour repository configuration (.cargo/config.toml,
 # rust-toolchain.toml), which can name other tools: this is not a sandbox.
 ANALYZER_CONFIG = {
-    "cargo": {"buildScripts": {"enable": False, "overrideCommand": [sys.executable, "-I", "-S", "-c", ""]}},
+    "cargo": {
+        "buildScripts": {"enable": False, "overrideCommand": [sys.executable, "-I", "-S", "-c", ""]}
+    },
     "procMacro": {"enable": False},
 }
 
