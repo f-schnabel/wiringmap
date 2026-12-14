@@ -182,6 +182,10 @@ compiler does. Install it once with `rustup component add rust-analyzer`, then r
   macros. A file depends on another when it uses anything from it. `impl Trait for
   Type` shows as the type implementing the trait (*inferred*: the index names traits
   only as written).
+- Like the rest of wiringmap, it does not run your code: build scripts and proc-macros
+  are switched off and Cargo runs offline, so code they generate is missing from the
+  map. Cargo still reads the project's `.cargo/config.toml`; only map projects whose
+  Cargo configuration you trust.
 - Indexing takes about a minute on a cold start for a large workspace. The index is
   cached in `.wiringmap/rust.scip` and reused until a `.rs` or Cargo file changes.
 - Without rust-analyzer, Rust files still appear on the map, marked as not parsed.

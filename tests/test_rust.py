@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -260,10 +261,15 @@ def test_index_is_rebuilt_when_a_rust_file_changes(make_repo, monkeypatch, tmp_p
     calls = []
 
     def fake_run(cmd, **kwargs):
-        calls.append(cmd)
-        Path(cmd[-1]).write_bytes(b"")
+        calls.append((cmd, kwargs["env"]))
+        config = json.loads(Path(cmd[cmd.index("--config-path") + 1]).read_text())
+        assert config == rust.ANALYZER_CONFIG  # no build scripts, no proc-macros
+        Path(cmd[cmd.index("--output") + 1]).write_bytes(b"")
 
     monkeypatch.setattr(rust, "find_rust_analyzer", lambda: "rust-analyzer")
     monkeypatch.setattr(rust.subprocess, "run", fake_run)
     build_graph(root, rust_index=lambda: cache)
-    assert calls and calls[0][:2] == ["rust-analyzer", "scip"]
+    ((cmd, env),) = calls
+    assert cmd[:2] == ["rust-analyzer", "scip"]
+    assert env["CARGO_NET_OFFLINE"] == "true"
+    assert cache.is_file()

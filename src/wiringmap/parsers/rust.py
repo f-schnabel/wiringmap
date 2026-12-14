@@ -18,10 +18,14 @@ Because the index is compiler-accurate, every call edge is ``resolved``.
 from __future__ import annotations
 
 import bisect
+import json
+import os
 import posixpath
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,16 +53,31 @@ def find_rust_analyzer() -> str | None:
     return shutil.which("rust-analyzer")
 
 
+# wiringmap never runs the code it maps. `rust-analyzer scip` always runs `cargo check` to
+# collect build-script output and proc-macro libraries, ignoring `enable: false`; replacing
+# that command with one that prints nothing means no build script or proc-macro runs.
+# Their output (generated code, derive expansions) is simply missing from the index.
+ANALYZER_CONFIG = {
+    "cargo": {"buildScripts": {"enable": False, "overrideCommand": [sys.executable, "-c", ""]}},
+    "procMacro": {"enable": False},
+}
+
+
 def index_project(root: Path, files: list[SourceFile], cache: Path) -> list[Document]:
     """Index ``root`` with rust-analyzer, reusing ``cache`` while no Rust or Cargo file changed.
 
-    Raises ``RuntimeError`` with a readable message when indexing is impossible.
+    Build scripts and proc-macros stay off and Cargo runs offline, so indexing neither runs
+    project code nor touches the network. Raises ``RuntimeError`` with a readable message
+    when indexing is impossible.
     """
+    for path in (cache, cache.parent):
+        if path.is_symlink():
+            raise RuntimeError(f"refusing to use {path}: it is a symbolic link")
     newest = max(
         ((root / f.path).stat().st_mtime for f in files if _affects_index(f.path)),
         default=0.0,
     )
-    if cache.exists() and cache.stat().st_mtime >= newest:
+    if cache.is_file() and cache.stat().st_mtime >= newest:
         return load_index(cache)
     binary = find_rust_analyzer()
     if binary is None:
@@ -66,18 +85,28 @@ def index_project(root: Path, files: list[SourceFile], cache: Path) -> list[Docu
             "rust-analyzer is not installed; install it with `rustup component add rust-analyzer`"
         )
     cache.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        subprocess.run(
-            [binary, "scip", str(root), "--output", str(cache)],
-            check=True,
-            capture_output=True,
-            timeout=INDEX_TIMEOUT,
-        )
-    except subprocess.CalledProcessError as exc:
-        detail = exc.stderr.decode("utf-8", errors="replace").strip().splitlines()[-1:] or ["?"]
-        raise RuntimeError(f"rust-analyzer could not index the project: {detail[0]}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("rust-analyzer took too long to index the project") from exc
+    with tempfile.TemporaryDirectory(dir=cache.parent) as scratch:
+        config = Path(scratch) / "config.json"
+        config.write_text(json.dumps(ANALYZER_CONFIG), encoding="utf-8")
+        output = Path(scratch) / "index.scip"
+        try:
+            subprocess.run(
+                [binary, "scip", str(root), "--output", str(output), "--config-path", str(config)],
+                check=True,
+                capture_output=True,
+                timeout=INDEX_TIMEOUT,
+                env={**os.environ, "CARGO_NET_OFFLINE": "true"},
+            )
+        except subprocess.CalledProcessError as exc:
+            lines = exc.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            raise RuntimeError(
+                f"rust-analyzer could not index the project: {lines[-1] if lines else '?'}"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("rust-analyzer took too long to index the project") from exc
+        # Written beside the cache, then moved: a link planted at the cache path is
+        # replaced, never followed.
+        os.replace(output, cache)
     return load_index(cache)
 
 
