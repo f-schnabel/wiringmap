@@ -5,7 +5,38 @@
   const { html, render, useState, useEffect, useMemo, useRef, useCallback } = htmPreact;
 
   const DATA = JSON.parse(document.getElementById("wiringmap-data").textContent);
-  const G = DATA.graph;
+
+  // Test code (test files, Rust `#[cfg(test)]` modules and `#[test]` functions) is left out
+  // unless asked for. Everything below is built from the filtered graph, so the toggle reloads.
+  const TEST_FILE = /^(test_.*|.*_test|conftest)\.py$/;
+  const isTestNode = (n) => !!(n.attrs && n.attrs.test) ||
+    (n.kind === "module" && !!n.path && (n.path.split("/").slice(0, -1).some((p) => /^tests?$/.test(p)) || TEST_FILE.test(n.path.split("/").pop())));
+  const TEST_NODES = new Set(DATA.graph.nodes.filter(isTestNode).map((n) => n.id));
+  const children = new Map();
+  for (const e of DATA.graph.edges) if (e.kind === "contains") children.set(e.source, [...(children.get(e.source) || []), e.target]);
+  for (const id of TEST_NODES) for (const k of children.get(id) || []) TEST_NODES.add(k); // a Set visits what is added
+  const HAS_TESTS = TEST_NODES.size > 0 || DATA.graph.edges.some((e) => e.attrs && e.attrs.test);
+  const SHOW_TESTS = (() => {
+    try {
+      return localStorage.getItem("wiringmap-tests") === "show";
+    } catch (e) {
+      return false;
+    }
+  })();
+  const G = SHOW_TESTS || !HAS_TESTS ? DATA.graph : {
+    ...DATA.graph,
+    nodes: DATA.graph.nodes.filter((n) => !TEST_NODES.has(n.id)),
+    edges: DATA.graph.edges.filter((e) => !(e.attrs && e.attrs.test) && !TEST_NODES.has(e.source) && !TEST_NODES.has(e.target)),
+  };
+  const COUNTS = { nodes: {}, edges: {} }; // the header's numbers, without the hidden tests
+  for (const n of G.nodes) COUNTS.nodes[n.kind] = (COUNTS.nodes[n.kind] || 0) + 1;
+  for (const e of G.edges) COUNTS.edges[e.kind] = (COUNTS.edges[e.kind] || 0) + 1;
+  function setShowTests(show) {
+    try {
+      localStorage.setItem("wiringmap-tests", show ? "show" : "hide");
+    } catch (e) {}
+    location.reload();
+  }
   const SOURCES = DATA.sources || {};
   const ROOT = "dir:.";
   const INITIAL_LEAVES = 45; // boxes on the first screen before folders stay collapsed
@@ -1918,7 +1949,7 @@
         else entry(mod).parts.push(`${status === "moved" ? "renamed" : status} ${qualOf(item.id)}`);
       }
     const broken = new Set(d.broken.map((i) => i.id));
-    for (const id of broken) entry(id);
+    for (const id of broken) if (nodes.has(id)) entry(id);
     const describe = (mod) => {
       if (broken.has(mod)) return "no longer parses";
       const { file, parts } = files.get(mod);
@@ -2140,7 +2171,7 @@
     const setLayout = (value) => setLayouts((prev) => ({ ...prev, [mode]: value }));
     const kind = selected && kindOf(selected);
     const center = () => setCenterTick((t) => t + 1);
-    const stats = G.stats || { nodes: {}, edges: {} };
+    const stats = G === DATA.graph ? G.stats || { nodes: {}, edges: {} } : COUNTS;
     const functions = (stats.nodes.function || 0) + (stats.nodes.method || 0);
     const callLinks = stats.edges.calls || 0;
 
@@ -2181,6 +2212,9 @@
             <input type="checkbox" checked=${markCycles} onChange=${(e) => setMarkCycles(e.target.checked)} /> Cycles (${IMPORT_CYCLES.groups.length})
           </label>`}
           <label class="check"><input type="checkbox" checked=${showExternal} onChange=${(e) => setShowExternal(e.target.checked)} /> Packages</label>
+          ${HAS_TESTS && html`<label class="check" title="Show test files, test modules and test functions, and the links only they make.">
+            <input type="checkbox" checked=${SHOW_TESTS} onChange=${(e) => setShowTests(e.target.checked)} /> Tests
+          </label>`}
           <button class="btn icon" title=${"Theme: " + theme} aria-label=${"Theme: " + theme} onClick=${() => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length])}>
             ${theme === "dark"
               ? html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`

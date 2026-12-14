@@ -44,6 +44,8 @@ _GENERICS = re.compile(r"<.*>")
 _SPACES = re.compile(r"\s+")
 _LIFETIME = re.compile(r"'\w+\s*")
 _PATH_PREFIX = re.compile(r"\b\w+::")
+# `#[cfg(test)]`, `#[cfg(all(test, ...))]`, `#[test]`, `#[tokio::test]`
+_TEST_ATTR = re.compile(r"#\[\s*(?:cfg\s*\(\s*(?:all\s*\(\s*)?test\b|(?:\w+\s*::\s*)*test\s*\])")
 
 
 # Indexing ------------------------------------------------------------------------------
@@ -195,6 +197,9 @@ class _File:
     prefix: tuple[str, ...] = ()  # module path in symbols, e.g. ("net", "http")
     package: str = ""
     primary: bool = True  # library code, not a binary, test, example or bench root
+    symbol: str = ""  # the module symbol of this file
+    test: bool = False  # only compiled for tests: under tests/ or a `#[cfg(test)]` module
+    test_ranges: list[Range] = field(default_factory=list)  # `#[cfg(test)]` modules, `#[test]` fns
     items: list[_Item] = field(default_factory=list)
     bodies: list[tuple[Range, str]] = field(default_factory=list)  # (body, node id), by start
     # Every crate root of a package shares one symbol namespace, so two test files can
@@ -228,6 +233,7 @@ class RustResolver:
 
     def build(self) -> None:
         self._name_modules()
+        self._find_tests()
         for f in self.files:
             self._add_module(f)
         for f in self.files:
@@ -244,11 +250,12 @@ class RustResolver:
             if file_symbol is None:
                 f.module_id = _path_id(f.source.path)
                 continue
-            package, path = file_symbol
+            f.symbol, package, path = file_symbol
             self.packages.add(package)
             f.package = package
             f.prefix = tuple(path)
             name, f.primary = self._module_name(f.source.path, package, path)
+            f.test = name.startswith(f"{package.replace('-', '_')}.tests.")
             wanted[name].append(f)
         for name, owners in wanted.items():
             for f in owners:
@@ -256,8 +263,8 @@ class RustResolver:
                 # both fall back to their path, so neither silently wins.
                 f.module_id = name if len(owners) == 1 else _path_id(f.source.path)
 
-    def _file_symbol(self, f: _File) -> tuple[str, list[str]] | None:
-        """The crate and module path of the module this file defines."""
+    def _file_symbol(self, f: _File) -> tuple[str, str, list[str]] | None:
+        """The symbol, crate and module path of the module this file defines."""
         if f.doc is None:
             return None
         for occ in f.doc.occurrences:
@@ -268,7 +275,7 @@ class RustResolver:
                 continue
             self.module_symbols.add(occ.symbol)
             names = [d.name for d in symbol.descriptors if d.suffix == "/"]
-            return symbol.package, [] if names == ["crate"] else names
+            return occ.symbol, symbol.package, [] if names == ["crate"] else names
         return None
 
     @staticmethod
@@ -292,8 +299,50 @@ class RustResolver:
             return f"{crate}.{stem}", False  # src/main.rs, build.rs
         return ".".join([crate, *module_path]), True
 
+    def _find_tests(self) -> None:
+        """Mark `#[cfg(test)]` modules and `#[test]` functions, and files that are test modules.
+
+        The index has no attributes, but a definition's enclosing range starts at its
+        attributes, so the text up to its name holds them.
+        """
+        test_modules: list[str] = []
+        for f in self.files:
+            if f.doc is None:
+                continue
+            lines: list[str] | None = None
+            for occ in f.doc.occurrences:
+                if not occ.is_definition or occ.enclosing is None:
+                    continue
+                if not occ.symbol.endswith(("/", ").")) or occ.symbol.startswith("local "):
+                    continue
+                if lines is None:
+                    lines = self._lines(f.source)
+                header = "\n".join(lines[occ.enclosing.start[0] : occ.range.start[0] + 1])
+                if _TEST_ATTR.search(header):
+                    f.test_ranges.append(occ.enclosing)
+                    if occ.symbol.endswith("/"):
+                        test_modules.append(occ.symbol)
+        for f in self.files:
+            if f.symbol and any(f.symbol.startswith(m) for m in test_modules):
+                f.test = True
+
+    @staticmethod
+    def _in_test(f: _File, pos: tuple[int, int]) -> bool:
+        return f.test or any(r.contains(pos) for r in f.test_ranges)
+
+    def _link(self, edge: Edge, test: bool) -> None:
+        """Add ``edge``; it is marked ``test`` while only test code makes it."""
+        new = edge.key not in self.graph.edges
+        stored = self.graph.add_edge(edge)
+        if new and test:
+            stored.attrs["test"] = True
+        elif not test:
+            stored.attrs.pop("test", None)
+
     def _add_module(self, f: _File) -> None:
         attrs: dict = {}
+        if f.test:
+            attrs["test"] = True
         if f.doc is None and self.error:
             attrs["parse_error"] = self.error
         elif f.doc is None or not f.package:
@@ -333,14 +382,18 @@ class RustResolver:
             return f.local_module[symbol], f.local_node.get(symbol)
         return self.symbol_module.get(symbol), self.symbol_node.get(symbol)
 
+    def _lines(self, source: SourceFile) -> list[str]:
+        try:
+            return (
+                (self.root / source.path).read_text(encoding="utf-8", errors="replace").splitlines()
+            )
+        except OSError:
+            return []
+
     def _loc(self, source: SourceFile) -> int | None:
         if not source.parsable:
             return None
-        try:
-            text = (self.root / source.path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
-        return sum(1 for line in text.splitlines() if line.strip())
+        return sum(1 for line in self._lines(source) if line.strip())
 
     # Definitions -----------------------------------------------------------------------
 
@@ -455,6 +508,8 @@ class RustResolver:
             attrs["rust"] = item.rust
         if item.trait:
             attrs["trait"] = item.trait
+        if self._in_test(f, item.where.start):
+            attrs["test"] = True
         signature = None
         if item.kind != NodeKind.CLASS and item.info and item.rust != "macro":
             signature = _fn_signature(item.name, item.info.signature)
@@ -497,18 +552,26 @@ class RustResolver:
             if occ.is_definition or occ.symbol.startswith("local "):
                 continue
             line = occ.range.start[0] + 1
+            test = self._in_test(f, occ.range.start)
             if occ.symbol in self.module_symbols and not occ.is_import:
                 continue  # `mod x;` and path segments are structure, not use
             target_module, target = self._lookup(f, occ.symbol)
             if target_module is None:
                 self._add_external(
-                    f, occ.symbol, occ.is_import, line, starts, occ.range.start, external_calls
+                    f,
+                    occ.symbol,
+                    occ.is_import,
+                    test,
+                    line,
+                    starts,
+                    occ.range.start,
+                    external_calls,
                 )
                 continue
             if target_module != f.module_id:
                 attrs = {"names": [self._display_name(occ.symbol)]} if occ.is_import else {}
-                self.graph.add_edge(
-                    Edge(f.module_id, target_module, EdgeKind.IMPORTS, line=line, attrs=attrs)
+                self._link(
+                    Edge(f.module_id, target_module, EdgeKind.IMPORTS, line=line, attrs=attrs), test
                 )
             if occ.is_import or target is None:
                 continue
@@ -516,8 +579,9 @@ class RustResolver:
                 continue
             caller = self._enclosing(f, starts, occ.range.start) or f.module_id
             if caller != target:
-                self.graph.add_edge(
-                    Edge(caller, target, EdgeKind.CALLS, confidence=Confidence.RESOLVED, line=line)
+                self._link(
+                    Edge(caller, target, EdgeKind.CALLS, confidence=Confidence.RESOLVED, line=line),
+                    test,
                 )
         for caller, calls in external_calls.items():
             self.graph.nodes[caller].attrs["external_calls"] = calls[:MAX_EXTERNAL_CALLS]
@@ -539,6 +603,7 @@ class RustResolver:
         f: _File,
         raw: str,
         is_import: bool,
+        test: bool,
         line: int,
         starts: list[tuple[int, int]],
         pos: tuple[int, int],
@@ -555,7 +620,7 @@ class RustResolver:
             Node(id=ext, kind=NodeKind.EXTERNAL, name=crate, attrs={"stdlib": crate in STD_CRATES})
         )
         attrs = {"names": [self._display_name(raw)]} if is_import else {}
-        self.graph.add_edge(Edge(f.module_id, ext, EdgeKind.IMPORTS, line=line, attrs=attrs))
+        self._link(Edge(f.module_id, ext, EdgeKind.IMPORTS, line=line, attrs=attrs), test)
         if is_import or crate in STD_CRATES or not symbol.descriptors:
             return
         if symbol.descriptors[-1].suffix not in ("()", "!"):
@@ -587,8 +652,9 @@ class RustResolver:
                 continue
             trait = self._trait_named(item.trait, f.module_id.split(".")[0])
             if trait and trait != owner:
-                self.graph.add_edge(
-                    Edge(owner, trait, EdgeKind.INHERITS, confidence=Confidence.INFERRED)
+                self._link(
+                    Edge(owner, trait, EdgeKind.INHERITS, confidence=Confidence.INFERRED),
+                    self._in_test(f, item.where.start),
                 )
 
     def _trait_named(self, name: str, crate: str) -> str | None:

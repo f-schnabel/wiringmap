@@ -7,6 +7,8 @@
 - Rust support: Cargo projects are mapped through rust-analyzer's index, with
   compiler-accurate calls, file dependencies, trait implementations and `fn main`
   entry points. The index is cached in `.wiringmap/rust.scip`.
+- Tests are hidden on the map until the new "Tests" switch shows them: test files,
+  and for Rust also `#[cfg(test)]` modules, `#[test]` functions and the links only they make.
 - `wiringmap diff`: what changed in the code's structure between your last commit and
   your current files, or between any two commits, branches or tags. It flags files that
   stopped parsing, new import cycles, breaking signature changes with callers that were

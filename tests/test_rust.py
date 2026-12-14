@@ -75,7 +75,10 @@ def index(*documents: bytes) -> bytes:
 FILES = {
     "Cargo.toml": '[package]\nname = "demo"\n',
     "src/lib.rs": "pub mod net;\nuse net::Client;\npub fn run() {\n    net::fetch();\n}\n",
-    "src/net.rs": "pub struct Client { url: String }\n// ...\n",
+    "src/net.rs": "pub struct Client { url: String }\n"
+    + "// ...\n" * 25
+    + "#[cfg(test)]\nmod tests {\n    use crate::run;\n    fn t() { run(); }\n}\n"
+    + "#[test]\nfn loose() { fetch(); }\n",
     "src/main.rs": "fn main() {\n    demo::run();\n}\n",
     "tests/smoke.rs": "fn helper() {}\nfn smoke() { helper(); }\n",
     "tests/other.rs": "fn helper() {}\nfn other() { helper(); }\n",
@@ -111,6 +114,12 @@ INDEX = index(
             occ(ALLOC + "vec/Vec#new().", [22, 4, 12]),
             occ(PKG + "net/impl#[Client]get().", [23, 11, 14]),
             occ(PKG + "net/Client#url.", [24, 4, 7]),
+            define(PKG + "net/tests/", [27, 4, 9], [26, 0, 30, 1]),
+            occ(PKG + "run().", [28, 15, 18], roles=2),
+            define(PKG + "net/tests/t().", [29, 7, 8], [29, 4, 29, 21]),
+            occ(PKG + "run().", [29, 13, 16]),
+            define(PKG + "net/loose().", [32, 3, 8], [31, 0, 32, 23]),
+            occ(PKG + "net/fetch().", [32, 13, 18]),
         ],
         [
             info(PKG + "net/Client#", "pub struct Client"),
@@ -230,6 +239,19 @@ def test_trait_impls_are_inheritance(rust_graph):
 def test_main_is_an_entry_point(rust_graph):
     assert rust_graph.nodes["demo.main:main"].attrs["entry_point"] == "main"
     assert "entry_point" not in rust_graph.nodes["demo:run"].attrs
+
+
+def test_test_code_and_links_only_it_makes_are_marked(rust_graph):
+    nodes = rust_graph.nodes
+    assert nodes["demo.tests.smoke"].attrs["test"]  # tests/ target
+    assert nodes["demo.net:tests.t"].attrs["test"]  # inside `#[cfg(test)] mod tests`
+    assert nodes["demo.net:loose"].attrs["test"]  # `#[test]`
+    assert "test" not in nodes["demo.net"].attrs
+    assert "test" not in nodes["demo.net:fetch"].attrs
+    assert edge(rust_graph, "imports", "demo.net", "demo").attrs["test"]
+    assert edge(rust_graph, "calls", "demo.net:loose", "demo.net:fetch").attrs["test"]
+    # Also made by library code: not test-only.
+    assert "test" not in edge(rust_graph, "imports", "demo", "demo.net").attrs
 
 
 def test_without_rust_analyzer_files_are_still_shown(make_repo, monkeypatch):

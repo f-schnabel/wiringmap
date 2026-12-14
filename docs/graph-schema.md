@@ -80,6 +80,7 @@ files would get the same id, both fall back to their path (`scripts.run`, `tools
 | file | `language`, `size` | Detected language and size in bytes |
 | class, function | `rust` | Rust only: `struct`, `enum`, `union`, `trait`, `type` or `macro` |
 | method | `trait` | Rust only: the trait of the `impl Trait for Type` block |
+| module, class, function, method | `test` | Rust only: test code (a `tests/` file, inside `#[cfg(test)]`, or `#[test]`) |
 | external | `stdlib` | Part of the Python standard library, or Rust's `std`, `core`, `alloc`, `proc_macro` or `test` |
 
 ## Edges
@@ -90,7 +91,7 @@ files would get the same id, both fall back to their path (`scripts.run`, `tools
 | `kind` | See below |
 | `confidence` | Only on `calls`, `inherits` and `decorates` |
 | `line` | First line in the source file where the relationship appears |
-| `attrs` | `count` when it appears more than once; `names` and `type_only` on imports |
+| `attrs` | `count` when it appears more than once; `names` and `type_only` on imports; `test` (Rust) when only test code makes it |
 
 | Kind | From → to | Meaning |
 |---|---|---|
